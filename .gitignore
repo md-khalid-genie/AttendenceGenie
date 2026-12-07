@@ -6,6 +6,7 @@ build/
 .env
 .env.local
 .env.*.local
+.env.example
 
 # Attendance photos are personal data and must never reach a repository.
 backend/uploads/**
