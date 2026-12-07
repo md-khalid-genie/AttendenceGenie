@@ -46,6 +46,8 @@ router.use('/leaves', require('./leave.routes'));
 router.use('/corrections', require('./correction.routes'));
 router.use('/holidays', require('./holiday.routes'));
 router.use('/onboarding', require('./onboarding.routes'));
+router.use('/offboarding', require('./offboarding.routes'));
+router.use('/payroll', require('./payroll.routes'));
 router.use('/audit', require('./audit.routes'));
 
 module.exports = router;

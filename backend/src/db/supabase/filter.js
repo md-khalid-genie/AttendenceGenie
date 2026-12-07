@@ -37,7 +37,33 @@ function regexToPattern(re) {
   return `%${body}%`;
 }
 
-function applyLeaf(q, column, value) {
+/**
+ * Mongoose accepts a populated document anywhere an id is expected and casts
+ * it down to its `_id`. Application code is written against that behaviour —
+ * `{ officeLocation: employee.officeLocation }` where officeLocation was
+ * populated — and such a value arrives here as a plain object. Without this,
+ * its keys are read as operators and the query dies with
+ * `unsupported operator "_id"` instead of simply working.
+ *
+ * Operator objects (`{ $gte: … }`) never carry an `_id`, so there is no
+ * ambiguity to resolve.
+ */
+function deref(value) {
+  if (
+    value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    !(value instanceof Date) &&
+    !(value instanceof RegExp) &&
+    value._id !== undefined
+  ) {
+    return value._id;
+  }
+  return value;
+}
+
+function applyLeaf(q, column, rawValue) {
+  const value = deref(rawValue);
   if (value === null) return q.is(column, null);
   if (value instanceof RegExp) return q.ilike(column, regexToPattern(value));
   if (value instanceof Date) return q.eq(column, value.toISOString());
@@ -53,8 +79,8 @@ function applyLeaf(q, column, value) {
         case '$gte': out = out.gte(column, v); break;
         case '$lt':  out = out.lt(column, v); break;
         case '$lte': out = out.lte(column, v); break;
-        case '$in':  out = out.in(column, v); break;
-        case '$nin': out = out.not(column, 'in', `(${v.join(',')})`); break;
+        case '$in':  out = out.in(column, v.map(deref)); break;
+        case '$nin': out = out.not(column, 'in', `(${v.map(deref).join(',')})`); break;
         case '$regex': out = out.ilike(column, regexToPattern(v)); break;
         case '$exists':
           out = operand ? out.not(column, 'is', null) : out.is(column, null);
@@ -95,8 +121,9 @@ function fieldRef(model, field) {
 /** One branch of an $or, rendered into PostgREST's or= string form. */
 function branchToString(model, branch) {
   const parts = [];
-  for (const [field, value] of Object.entries(branch)) {
+  for (const [field, rawValue] of Object.entries(branch)) {
     const col = fieldRef(model, field);
+    const value = deref(rawValue);
 
     if (value === null) { parts.push(`${col}.is.null`); continue; }
     if (value instanceof RegExp) { parts.push(`${col}.ilike.${esc(regexToPattern(value))}`); continue; }
@@ -107,7 +134,7 @@ function branchToString(model, branch) {
         const v = operand instanceof Date ? operand.toISOString() : operand;
         const map = { $eq: 'eq', $ne: 'neq', $gt: 'gt', $gte: 'gte', $lt: 'lt', $lte: 'lte' };
         if (map[op]) parts.push(`${col}.${map[op]}.${esc(v)}`);
-        else if (op === '$in') parts.push(`${col}.in.(${v.map(esc).join(',')})`);
+        else if (op === '$in') parts.push(`${col}.in.(${v.map(deref).map(esc).join(',')})`);
         else if (op === '$regex') parts.push(`${col}.ilike.${esc(regexToPattern(v))}`);
         else throw new Error(`supabase filter: unsupported operator "${op}" inside $or`);
       }

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * The sixteen models, backed by Supabase PostgreSQL.
+ * The twenty-four models, backed by Supabase PostgreSQL.
  *
  * Every `require('../models')` in the codebase is unchanged from the
  * MongoDB version — that was the point of the migration: it replaced the
@@ -33,6 +33,18 @@ const MODELS = [
   'OnboardingDocument',
   'BackgroundCheck',
   'OrientationTask',
+  // Offboarding runs while the employee still exists and ends by taking
+  // their access away; see supabase/migrations/008_offboarding.sql.
+  'ExitRequest',
+  'ExitClearance',
+  'ExitDocument',
+  'ExitSettlement',
+  // Payroll: the contract, the month's run, the slip and its delivery;
+  // see supabase/migrations/009_payroll.sql.
+  'SalaryStructure',
+  'PayrollRun',
+  'Payslip',
+  'DistributionLog',
 ];
 
 for (const name of MODELS) module.exports[name] = makeModel(name);

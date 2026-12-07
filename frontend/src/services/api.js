@@ -129,8 +129,16 @@ export const employeeApi = {
 };
 
 export const qrApi = {
-  /** The office's single permanent attendance code. Created on first ask. */
-  primary: (officeLocation) => api.get('/qr/primary', { params: { officeLocation } }),
+  /**
+   * The office's single permanent attendance code. Created on first ask.
+   *
+   * `host` names which of the server's own addresses the code should point at.
+   * Omit it and the server picks the one a phone is most likely to reach.
+   */
+  primary: (officeLocation, host) =>
+    api.get('/qr/primary', { params: host ? { officeLocation, host } : { officeLocation } }),
+  /** The addresses this server answers on, and which one the code carries. */
+  hosts: () => api.get('/qr/hosts'),
   /** Retire the current permanent code and issue a replacement. */
   rotatePrimary: (officeLocation) => api.post('/qr/primary/rotate', { officeLocation }),
   list: (params) => api.get('/qr', { params }),
@@ -226,6 +234,84 @@ export const holidayApi = {
  * Onboarding. Entirely admin-side: a candidate has no login, so there is no
  * "mine" variant of any of these.
  */
+export const offboardingApi = {
+  stats: () => api.get('/offboarding/stats'),
+  list: (params) => api.get('/offboarding/requests', { params }),
+  get: (id) => api.get(`/offboarding/requests/${id}`),
+  create: (payload) => api.post('/offboarding/requests', payload),
+  update: (id, payload) => api.put(`/offboarding/requests/${id}`, payload),
+  decide: (id, payload) => api.patch(`/offboarding/requests/${id}/decision`, payload),
+  setStage: (id, payload) => api.patch(`/offboarding/requests/${id}/stage`, payload),
+  /** The irreversible one: deactivates the employee and kills live sessions. */
+  complete: (id, payload) => api.post(`/offboarding/requests/${id}/complete`, payload),
+  remove: (id) => api.delete(`/offboarding/requests/${id}`),
+  resetChecklist: (id) => api.post(`/offboarding/requests/${id}/reset-checklist`),
+
+  setClearance: (id, department, payload) =>
+    api.put(`/offboarding/requests/${id}/clearances/${department}`, payload),
+  setDocument: (id, docType, payload) =>
+    api.put(`/offboarding/requests/${id}/documents/${docType}`, payload),
+  uploadDocument: (id, { file, docType, referenceNo, issuedOn }) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('docType', docType);
+    if (referenceNo) fd.append('referenceNo', referenceNo);
+    if (issuedOn) fd.append('issuedOn', issuedOn);
+    return api.post(`/offboarding/requests/${id}/documents`, fd);
+  },
+
+  setSettlement: (id, payload) => api.put(`/offboarding/requests/${id}/settlement`, payload),
+  pullDues: (id) => api.post(`/offboarding/requests/${id}/settlement/pull-dues`),
+
+  /** The CSV endpoint needs the bearer token, so it goes through the client. */
+  exportCsv: (params) => api.get('/offboarding/requests.csv', { params, responseType: 'blob' }),
+};
+
+/**
+ * Payroll. Every endpoint is admin-only — there is no "my payslip" call,
+ * because an employee receives theirs through the distribution step rather
+ * than from an endpoint that would also have to be proved incapable of
+ * returning somebody else's.
+ */
+export const payrollApi = {
+  stats: () => api.get('/payroll/stats'),
+
+  listStructures: (params) => api.get('/payroll/structures', { params }),
+  getStructure: (id) => api.get(`/payroll/structures/${id}`),
+  createStructure: (payload) => api.post('/payroll/structures', payload),
+  updateStructure: (id, payload) => api.put(`/payroll/structures/${id}`, payload),
+  /** Activating one retires whichever structure held that place before it. */
+  setStructureStatus: (id, payload) => api.patch(`/payroll/structures/${id}/status`, payload),
+  removeStructure: (id) => api.delete(`/payroll/structures/${id}`),
+
+  listRuns: (params) => api.get('/payroll/runs', { params }),
+  getRun: (id) => api.get(`/payroll/runs/${id}`),
+  createRun: (payload) => api.post('/payroll/runs', payload),
+  updateRun: (id, payload) => api.put(`/payroll/runs/${id}`, payload),
+  /** Builds the payslips from each employee's live structure and attendance. */
+  generate: (id, payload) => api.post(`/payroll/runs/${id}/generate`, payload || {}),
+  setRunStatus: (id, payload) => api.patch(`/payroll/runs/${id}/status`, payload),
+  /** The outward-facing one: this sends people their salary figures. */
+  distributeRun: (id, payload) => api.post(`/payroll/runs/${id}/distribute`, payload || {}),
+  removeRun: (id) => api.delete(`/payroll/runs/${id}`),
+
+  listPayslips: (params) => api.get('/payroll/payslips', { params }),
+  getPayslip: (id) => api.get(`/payroll/payslips/${id}`),
+  updatePayslip: (id, payload) => api.put(`/payroll/payslips/${id}`, payload),
+  setPayslipStatus: (id, payload) => api.patch(`/payroll/payslips/${id}/status`, payload),
+  distributePayslip: (id, payload) =>
+    api.post(`/payroll/payslips/${id}/distribute`, payload || {}),
+
+  listLogs: (params) => api.get('/payroll/logs', { params }),
+
+  /** The CSV endpoints need the bearer token, so they go through the client. */
+  exportStructures: (params) =>
+    api.get('/payroll/structures.csv', { params, responseType: 'blob' }),
+  exportRuns: (params) => api.get('/payroll/runs.csv', { params, responseType: 'blob' }),
+  exportPayslips: (params) => api.get('/payroll/payslips.csv', { params, responseType: 'blob' }),
+  exportLogs: (params) => api.get('/payroll/logs.csv', { params, responseType: 'blob' }),
+};
+
 export const onboardingApi = {
   stats: () => api.get('/onboarding/stats'),
   list: (params) => api.get('/onboarding/candidates', { params }),

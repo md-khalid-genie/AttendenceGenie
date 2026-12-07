@@ -10,6 +10,9 @@ const {
   OfficeLocation,
   OnboardingCandidate,
   OnboardingDocument,
+  ExitRequest,
+  PayrollRun,
+  Payslip,
 } = require('../models');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
@@ -35,6 +38,10 @@ const adminOverview = asyncHandler(async (req, res) => {
     monthTotals,
     onboardingPending,
     onboardingActive,
+    exitsPending,
+    exitsActive,
+    payrollOpen,
+    payslipsPending,
   ] = await Promise.all([
     Employee.countDocuments({}),
     Employee.countDocuments({ isActive: true }),
@@ -63,6 +70,15 @@ const adminOverview = asyncHandler(async (req, res) => {
     // a candidate waiting on paperwork from their own side is not.
     OnboardingDocument.countDocuments({ status: 'pending' }),
     OnboardingCandidate.countDocuments({ employee: null, stage: { $ne: 'completed' } }),
+    // Same reasoning on the way out: an exit awaiting a human decision is
+    // the actionable item, an approved exit working through clearance is not.
+    ExitRequest.countDocuments({ status: 'pending' }),
+    ExitRequest.countDocuments({ status: { $in: ['pending', 'approved'] } }),
+    // A payroll run that has been opened but not yet paid is work in hand;
+    // a paid one is history. Payslips still a draft or on hold are the
+    // rows inside it that somebody still has to look at.
+    PayrollRun.countDocuments({ status: { $in: ['draft', 'processing', 'review', 'approved'] } }),
+    Payslip.countDocuments({ status: { $in: ['draft', 'on_hold'] } }),
   ]);
 
   const presentToday = todayRows.filter((r) =>
@@ -106,6 +122,10 @@ const adminOverview = asyncHandler(async (req, res) => {
         pendingCorrections,
         onboardingPending,
         onboardingActive,
+        exitsPending,
+        exitsActive,
+        payrollOpen,
+        payslipsPending,
         offices,
         todayWorkingHours: Math.round((todayMinutes / 60) * 10) / 10,
         monthWorkingHours: Math.round((month.totalWorkingMinutes / 60) * 10) / 10,

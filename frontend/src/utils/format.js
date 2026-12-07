@@ -195,6 +195,283 @@ export function formatBytes(bytes) {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+// ── Offboarding ──────────────────────────────────────────────────────────
+
+export const EXIT_TYPE_LABELS = {
+  resignation: 'Resignation',
+  termination: 'Termination',
+  retirement: 'Retirement',
+  end_of_contract: 'End of Contract',
+  absconding: 'Absconding',
+  layoff: 'Layoff',
+};
+
+export const EXIT_STATUS_LABELS = {
+  pending: 'Pending Approval',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  withdrawn: 'Withdrawn',
+  completed: 'Completed',
+};
+
+export const EXIT_STATUS_BADGE = {
+  pending: 'badge-warning',
+  approved: 'badge-info',
+  rejected: 'badge-danger',
+  withdrawn: 'badge-neutral',
+  completed: 'badge-success',
+};
+
+export const EXIT_STAGE_LABELS = {
+  request: 'Exit Request',
+  clearance: 'No Dues Clearance',
+  documents: 'Letters',
+  settlement: 'Full & Final',
+  completed: 'Completed',
+};
+
+export const CLEARANCE_DEPT_LABELS = {
+  it: 'IT & Assets',
+  finance: 'Finance',
+  hr: 'Human Resources',
+  admin: 'Admin & Facilities',
+  reporting_manager: 'Reporting Manager',
+  projects: 'Projects / Delivery',
+  security: 'Security',
+};
+
+export const CLEARANCE_STATUS_LABELS = {
+  pending: 'Not Started',
+  in_progress: 'In Progress',
+  cleared: 'Cleared',
+  blocked: 'Blocked',
+  not_applicable: 'Not Applicable',
+};
+
+export const CLEARANCE_STATUS_BADGE = {
+  pending: 'badge-neutral',
+  in_progress: 'badge-info',
+  cleared: 'badge-success',
+  blocked: 'badge-danger',
+  not_applicable: 'badge-neutral',
+};
+
+/** Exit paperwork. Kept apart from DOC_TYPE_LABELS, which is onboarding's. */
+export const EXIT_DOC_TYPE_LABELS = {
+  relieving_letter: 'Relieving Letter',
+  experience_letter: 'Experience Letter',
+  service_certificate: 'Service Certificate',
+  noc: 'No Objection Certificate',
+  settlement_statement: 'Settlement Statement',
+  resignation_letter: 'Resignation Letter',
+  handover_note: 'Handover Note',
+  other: 'Other',
+};
+
+export const EXIT_DOC_STATUS_LABELS = {
+  pending: 'Not Issued',
+  issued: 'Issued',
+  revoked: 'Revoked',
+  not_applicable: 'Not Applicable',
+};
+
+export const EXIT_DOC_STATUS_BADGE = {
+  pending: 'badge-warning',
+  issued: 'badge-success',
+  revoked: 'badge-danger',
+  not_applicable: 'badge-neutral',
+};
+
+export const SETTLEMENT_STATUS_LABELS = {
+  pending: 'Not Started',
+  computed: 'Computed',
+  approved: 'Approved',
+  paid: 'Paid',
+  on_hold: 'On Hold',
+};
+
+export const SETTLEMENT_STATUS_BADGE = {
+  pending: 'badge-neutral',
+  computed: 'badge-info',
+  approved: 'badge-info',
+  paid: 'badge-success',
+  on_hold: 'badge-warning',
+};
+
+/**
+ * Money, in the Indian grouping the rest of the product uses (1,20,000 not
+ * 120,000). A settlement line is never rendered as a bare number: an amount
+ * without its currency is how a rupee figure gets read as dollars.
+ */
+export function formatMoney(amount, currency = 'INR') {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return '—';
+  try {
+    return new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    }).format(n);
+  } catch {
+    // An unknown currency code must not take the page down with it.
+    return `${currency} ${n.toLocaleString('en-IN')}`;
+  }
+}
+
+// ── Payroll ──────────────────────────────────────────────────────────────
+
+export const STRUCTURE_STATUS_LABELS = {
+  draft: 'Draft',
+  active: 'Active',
+  superseded: 'Superseded',
+  archived: 'Archived',
+};
+
+export const STRUCTURE_STATUS_BADGE = {
+  draft: 'badge-neutral',
+  active: 'badge-success',
+  superseded: 'badge-info',
+  archived: 'badge-neutral',
+};
+
+export const RUN_STATUS_LABELS = {
+  draft: 'Draft',
+  processing: 'Processing',
+  review: 'In Review',
+  approved: 'Approved',
+  paid: 'Paid',
+  cancelled: 'Cancelled',
+};
+
+export const RUN_STATUS_BADGE = {
+  draft: 'badge-neutral',
+  processing: 'badge-info',
+  review: 'badge-warning',
+  approved: 'badge-info',
+  paid: 'badge-success',
+  cancelled: 'badge-danger',
+};
+
+export const PAYSLIP_STATUS_LABELS = {
+  draft: 'Draft',
+  finalized: 'Finalised',
+  paid: 'Paid',
+  on_hold: 'On Hold',
+};
+
+export const PAYSLIP_STATUS_BADGE = {
+  draft: 'badge-neutral',
+  finalized: 'badge-info',
+  paid: 'badge-success',
+  on_hold: 'badge-warning',
+};
+
+export const DISTRIBUTION_STATUS_LABELS = {
+  not_sent: 'Not Sent',
+  sent: 'Sent',
+  failed: 'Failed',
+  skipped: 'Skipped',
+};
+
+export const DISTRIBUTION_STATUS_BADGE = {
+  not_sent: 'badge-neutral',
+  sent: 'badge-success',
+  failed: 'badge-danger',
+  // Not an error and not a success: nothing was tried, because there was
+  // nowhere to send it.
+  skipped: 'badge-warning',
+};
+
+export const LOG_STATUS_LABELS = {
+  pending: 'Pending',
+  sent: 'Sent',
+  failed: 'Failed',
+  skipped: 'Skipped',
+};
+
+export const LOG_STATUS_BADGE = {
+  pending: 'badge-neutral',
+  sent: 'badge-success',
+  failed: 'badge-danger',
+  skipped: 'badge-warning',
+};
+
+export const PAYMENT_MODE_LABELS = {
+  bank_transfer: 'Bank Transfer',
+  cash: 'Cash',
+  cheque: 'Cheque',
+  upi: 'UPI',
+};
+
+export const CHANNEL_LABELS = {
+  email: 'Email',
+  sms: 'SMS',
+  whatsapp: 'WhatsApp',
+  download: 'Download',
+  portal: 'Portal',
+};
+
+export const PAY_FREQUENCY_LABELS = {
+  monthly: 'Monthly',
+  semi_monthly: 'Twice a month',
+  weekly: 'Weekly',
+};
+
+/** Earning components, in the order a payslip reads them. */
+export const EARNING_LABELS = {
+  basic: 'Basic',
+  hra: 'House rent allowance',
+  conveyance: 'Conveyance',
+  medical: 'Medical',
+  specialAllowance: 'Special allowance',
+  otherAllowance: 'Other allowance',
+  overtime: 'Overtime',
+  bonus: 'Bonus / incentive',
+  arrears: 'Arrears',
+  reimbursements: 'Reimbursements',
+};
+
+export const DEDUCTION_LABELS = {
+  pfEmployee: 'Provident fund',
+  esiEmployee: 'ESI',
+  professionalTax: 'Professional tax',
+  incomeTax: 'Income tax (TDS)',
+  loanRecovery: 'Loan / advance recovery',
+  lopDeduction: 'Loss of pay',
+  otherDeduction: 'Other deduction',
+};
+
+export const EMPLOYER_LABELS = {
+  pfEmployer: 'Provident fund (employer)',
+  esiEmployer: 'ESI (employer)',
+};
+
+export const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+/** '2026-12' or (month, year) -> 'December 2026'. */
+export function periodLabel(month, year) {
+  if (typeof month === 'string' && month.includes('-')) {
+    const [y, m] = month.split('-').map(Number);
+    return `${MONTH_NAMES[m - 1] || m} ${y}`;
+  }
+  return `${MONTH_NAMES[month - 1] || month} ${year}`;
+}
+
+/**
+ * A day count that may be fractional. '21' rather than '21.00', but '20.5'
+ * when half a day is genuinely in play — rounding that away is the
+ * difference between a correct payslip and an argument.
+ */
+export function formatDays(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '—';
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
 export const ROLE_LABELS = {
   super_admin: 'Super Admin',
   hr_admin: 'HR Admin',

@@ -217,6 +217,119 @@ A PDF cannot be re-encoded, so it is checked for a `%PDF-` header, stored under 
 filename, and served as `Content-Disposition: attachment` so the browser never renders it
 inside this origin.
 
+### Offboarding — taking access away
+
+The mirror of onboarding, at `/admin/offboarding`. Onboarding runs before an employee
+exists; offboarding runs while they still do, and ends by removing them. Four phases, five
+tabs.
+
+**Exit Requests.** A resignation, termination, retirement, end of contract, absconding or
+layoff is recorded against a real employee and given a searchable code (`EXIT-XXXXXX`). An
+employee can have only one live exit at a time — enforced by a *partial* unique index, so a
+rejected or withdrawn request does not stop them resigning again later. Approving requires a
+last working day, because clearance, payroll and the relieving letter all key off it.
+
+**No Dues Clearance.** Five departments sign off — IT & Assets, Finance, HR, Admin,
+Reporting Manager — each with pending assets, remarks and a dues figure. A department cannot
+be marked *cleared* while it still records money owed: "cleared" is the statement that
+nothing is left. A set with nothing on file is never complete; a department that has not
+answered is not a department that cleared.
+
+**Relieving & Experience Letters.** A relieving letter states the employee left with nothing
+outstanding, so it **cannot be issued while any department is blocked or silent** — issuing
+one then would make the company's own letter untrue. An experience letter only attests to
+service and is not gated. Revoking a letter requires a written reason, and a revoked
+relieving letter counts as missing again.
+
+**Full & Final Settlement.** Five earnings lines and four deduction lines. The gross,
+deduction and net totals are `GENERATED ALWAYS` columns in Postgres, not application
+arithmetic — there is no code path that can store a total disagreeing with its components.
+Dues the departments recorded are carried in explicitly ("pull dues"), never silently, since
+it changes what the employee is paid. Marking a settlement paid requires a payment reference
+to reconcile against.
+
+Completing an exit is the single irreversible step, and the one that differs most from
+onboarding's `convert`: it deactivates the employee **and** stamps `tokens_valid_from` on
+their login, so a JWT they are already holding stops working at once. Flipping `is_active`
+alone would leave a signed token valid until it expired — up to twelve hours of an
+ex-employee still calling the API. After completion the exit record is read-only and cannot
+be deleted; it is the evidence of how someone left.
+
+Every phase gate can be overridden, and an override names what was outstanding in the audit
+entry against the overriding admin's name.
+
+### Payroll — what people are paid
+
+At `/admin/payroll`. Five tabs over four tables: the first is a dashboard rather than a
+queue, because the question payroll is usually opened with — *is this month done, and is
+anyone going to be missed?* — is not answered by any one list.
+
+**Salary Structures.** What someone is contracted to be paid: six monthly earning
+components, five recurring deductions and two employer contributions, each entered as a
+figure. Gross, net, monthly CTC and annual CTC are never entered — they are `GENERATED
+ALWAYS` columns, so the database derives them and no code path in this repository can store
+a total that disagrees with its own lines. A *partial* unique index allows exactly one
+`active` structure per employee, so next year's revision can sit beside this year's as a
+draft while only one is ever in force. Activating a revision supersedes the old one and
+closes it off the day before the new one starts; the old row stays, because payslips point
+at it.
+
+**Payroll Runs.** One month of payroll as a unit of work, moving `draft → processing →
+review → approved → paid`, cancellable from anywhere except `paid`. One live run per month,
+again by partial unique index, so a cancelled run does not block its replacement but a
+second live one is refused. Generation reads each employee's active structure and their
+attendance for the period, and is idempotent — running it twice updates the same payslips
+rather than adding a second set. Crucially, **it reports who it left out, by name**: an
+employee with no active structure comes back in `skipped` with the reason, because a
+generation step that silently omits someone is how a person misses a payday.
+
+**Payslips.** One person's month, carrying its own copy of everything it was computed from —
+their name, code, department, the structure id and every component amount. Renaming an
+employee or revising their salary cannot change what a payslip from March says.
+
+Three judgements decide what a payslip says, and each is asserted directly in the contract
+suite:
+
+- **A missing attendance record is not an absence.** Loss of pay is counted only from days
+  explicitly marked `absent` (one day) or `half_day` (half). A working day with no row at
+  all is counted separately as `unmarked`, shown to the admin, and **paid in full**. Treating
+  a gap in data as a deduction would turn a forgotten punch into a smaller salary, silently.
+- **Pay in full, then deduct.** Earnings carry the structure's full monthly components and
+  loss of pay is taken as its own line, so a payslip reads as "you earned this, we withheld
+  that" rather than as figures that quietly do not match the contract.
+- **A day of loss of pay costs a working day of salary**, not a thirtieth — gross ÷ working
+  days in *that* month. A February absence costs more than an August one, which is what
+  "a day's pay" actually means.
+
+Gross, deductions, net and total CTC are generated columns here too. Net pay is *allowed* to
+go negative while a run is being built, because an almost-entirely-unpaid month really can
+owe the company money — but a payslip with a negative net cannot be finalised, and a run
+holding one cannot be approved at all, however senior the person clicking. The column
+records arithmetic; the policy lives in the controller. A hand edit flags the payslip as
+adjusted, and the next `generate` leaves it alone rather than discarding the correction.
+
+**Distribution Logs.** Every delivery attempt, successful or not. `skipped` ("no email
+address on file") and `failed` ("the mailbox bounced") are different answers to an employee
+asking where their payslip is, and both are recorded at the time. Payslips cannot be sent
+before the run is approved — sending draft figures to forty people is not something that can
+be taken back — and a second send without `resend` only picks up the ones that have not
+gone.
+
+Blockers and warnings are deliberately separate. A blocker — a draft payslip, a negative
+net, no pay date — makes approval require an explicit override that is recorded as forced. A
+warning, such as days with no attendance record, does not: the run is correct as it stands,
+it is just worth telling someone. A list that cries wolf trains people to force everything.
+
+The dashboard's **Full & Final Settlement** card reads `exit_settlements`, not a payroll
+table. A final settlement *is* payroll — it is the last money a person is owed — and
+offboarding already owns that row; copying the figures somewhere this screen could read its
+own would create two answers to "what are we paying them", which is the one thing payroll
+must not have.
+
+There is no self-service surface at all, not even "my own payslip": every endpoint is admin
+only, and an employee receives their payslip through the distribution step rather than from
+an endpoint that would also have to be proved incapable of returning someone else's.
+
 ### Dashboards
 
 **Admin** — live KPIs (present/absent/late/pending/active QRs/working hours), 7-day trend,
@@ -293,7 +406,7 @@ node -v        # v20 or later
 ```
 
 The schema lives in `backend/supabase/migrations/`. Apply `001_schema.sql`
-through `006_distinct_helpers.sql` in order, then load the data as described in
+through `009_payroll.sql` in order, then load the data as described in
 `backend/supabase/migrations/data/README.md`.
 
 ### Install
@@ -399,12 +512,20 @@ HTTPS=true
 ```
 
 **3. `backend/.env`** — the QR encodes `FRONTEND_URL`, so it must be the address the phone
-can reach:
+can reach. Use the IP from step 1:
 
 ```env
-FRONTEND_URL=https://192.168.1.2:5173
-CORS_ORIGINS=https://192.168.1.2:5173,https://localhost:5173,http://localhost:5173
+FRONTEND_URL=https://192.168.1.11:5173
+CORS_ORIGINS=https://192.168.1.11:5173,https://localhost:5173,http://localhost:5173
 ```
+
+> **If this goes stale, the server notices.** A DHCP lease changes and the address here
+> stops existing, which would otherwise point every printed code at nothing — the phone
+> shows only `ERR_CONNECTION_REFUSED`. So `/api/qr/*` checks the configured host against
+> the addresses this machine actually holds, and substitutes the best current one when it
+> does not match, keeping the scheme and port. The **Attendance QR** screen says which
+> address it used and why, and offers the others when the machine sits on more than one
+> network. Correct the value anyway — the substitution is a safety net, not the plan.
 
 **4. Restart both.** On first run mkcert generates a certificate covering `localhost` plus
 every local IP, and installs its CA into your Windows user store. You do **not** need to
@@ -429,25 +550,18 @@ so it will show a certificate warning. Two options:
   powerful features on origins with certificate errors, so the camera may still refuse to
   open. If the camera step fails after bypassing, install the CA instead.
 
-**Alternative: a tunnel.** If the certificate dance is a nuisance, a tunnel gives you a
-publicly-trusted certificate and no warnings on any device:
-
-```bash
-npx localtunnel --port 5173    # or: ngrok http 5173
-```
-
-Set `FRONTEND_URL` and `CORS_ORIGINS` to the HTTPS URL it prints. Needs internet, and the
-URL changes each run — fine for a demo, not for production.
-
 ### Alternative: a tunnel
+
+If the certificate dance is a nuisance, a tunnel gives you a publicly-trusted certificate
+and no warnings on any device:
 
 ```bash
 npx localtunnel --port 5173
 # or: ngrok http 5173
 ```
 
-Set `FRONTEND_URL` and `CORS_ORIGINS` to the public HTTPS URL it gives you. Simplest for a
-quick demo; do not use a tunnel for production.
+Set `FRONTEND_URL` and `CORS_ORIGINS` to the HTTPS URL it prints. Needs internet, and the
+URL changes each run — fine for a demo, not for production.
 
 ---
 
@@ -691,6 +805,14 @@ best match wins.
 | `onboarding_documents` | Collected paperwork and its verdicts | Deliberately NOT unique per type — a rejected file stays beside its replacement |
 | `onboarding_background_checks` | Identity, employment, criminal checks | Unique `(candidate, check_type)` — a re-run replaces the verdict |
 | `onboarding_orientation_tasks` | Day-one checklist | Unique `(candidate, task)` |
+| `exit_requests` | Resignations and the exit they open | Unique `exit_code`; a partial unique index allows only one exit per employee that is not rejected or withdrawn |
+| `exit_clearances` | Per-department no-dues sign-off | Unique `(exit_request, department)`; `dues_amount` feeds the settlement |
+| `exit_documents` | Relieving and experience letters, NOCs | Unique `(exit_request, doc_type)` — unlike onboarding, a reissued letter replaces the old one |
+| `exit_settlements` | Full & final figures | Unique per exit; `gross_amount`, `total_deductions`, `net_amount` are generated columns the app cannot write |
+| `salary_structures` | What an employee is contracted to be paid | One `active` row per employee (partial unique index); every total is a generated column |
+| `payroll_runs` | One month of payroll as a unit of work | One live run per period; `period_key` is derived so `2026-3` can never be stored where `2026-03` was meant |
+| `payslips` | One person's month | Unique `(run, employee)`; carries its own snapshot of the employee and the structure, so history cannot be rewritten by an edit elsewhere |
+| `payroll_distribution_logs` | Every attempt to deliver a payslip | Records failures and skips as well as sends — "we tried and it bounced" is a different answer from "we sent it" |
 
 Attendance denormalises `employeeId`, `employeeName`, `department` so historical records
 stay accurate after an employee record is edited.
@@ -720,7 +842,8 @@ shown directly to a non-technical user.
 | `GET` | `/auth/users` · `POST /auth/users` · `PATCH /auth/users/:id/active` | super admin |
 | `GET` | `/dashboard/admin` | admin |
 | `GET` | `/dashboard/employee` | any employee |
-| `GET` | `/qr/primary?officeLocation=<id>` — the office's one permanent code, created on first request (idempotent) | admin |
+| `GET` | `/qr/hosts` — the addresses this server answers on, and which one the QR carries | admin |
+| `GET` | `/qr/primary?officeLocation=<id>[&host=<ip>]` — the office's one permanent code, created on first request (idempotent). `host` encodes a specific one of this machine's addresses | admin |
 | `POST` | `/qr/primary/rotate` — revoke the permanent code and issue a replacement | admin |
 | `POST` | `/qr/generate` · `GET /qr` · `GET /qr/:id` · `GET /qr/:id/png` · `PATCH /qr/:id/active` · `POST /qr/:id/regenerate` · `DELETE /qr/:id` | admin |
 | `GET` | `/attendance` · `/attendance/:id` · `/attendance/today` · `/attendance/summary` · `/attendance/history` | own records; admin sees all |
@@ -735,6 +858,17 @@ shown directly to a non-technical user.
 | `POST/DELETE` | `/onboarding/candidates/:id/documents` · `/onboarding/documents/:id/review` · `/onboarding/documents/:id` | admin |
 | `PUT` | `/onboarding/candidates/:id/checks/:type` · `/onboarding/candidates/:id/tasks/:task` | admin |
 | `DELETE` | `/onboarding/candidates/:id` | super admin (snapshotted to audit; deletes the stored documents) |
+| `GET` | `/offboarding/stats` · `/offboarding/requests` · `/offboarding/requests/:id` · `/offboarding/requests.csv` | admin |
+| `POST/PUT/PATCH` | `/offboarding/requests` · `/offboarding/requests/:id` · `/offboarding/requests/:id/decision` · `/offboarding/requests/:id/stage` | admin |
+| `POST` | `/offboarding/requests/:id/complete` · `/offboarding/requests/:id/reset-checklist` · `/offboarding/requests/:id/documents` · `/offboarding/requests/:id/settlement/pull-dues` | admin |
+| `PUT` | `/offboarding/requests/:id/clearances/:department` · `/offboarding/requests/:id/documents/:docType` · `/offboarding/requests/:id/settlement` | admin |
+| `DELETE` | `/offboarding/requests/:id` | super admin (refused once the exit is completed; snapshotted to audit) |
+| `GET` | `/payroll/stats` · `/payroll/structures` · `/payroll/runs` · `/payroll/payslips` · `/payroll/logs` (+ `.csv` for each) | admin |
+| `POST/PUT/PATCH` | `/payroll/structures` · `/payroll/structures/:id` · `/payroll/structures/:id/status` | admin |
+| `POST/PUT/PATCH` | `/payroll/runs` · `/payroll/runs/:id` · `/payroll/runs/:id/generate` · `/payroll/runs/:id/status` | admin |
+| `PUT/PATCH` | `/payroll/payslips/:id` · `/payroll/payslips/:id/status` | admin |
+| `POST` | `/payroll/runs/:id/distribute` · `/payroll/payslips/:id/distribute` | admin (refused until the run is approved) |
+| `DELETE` | `/payroll/runs/:id` · `/payroll/structures/:id` | super admin (a paid run, and a structure payslips were computed from, are refused) |
 | `GET` | `/audit` · `/audit/actions` | admin |
 | `GET` | `/files/:category/:filename` | authenticated **and** entitled to that image |
 | `GET` | `/health` | public |
@@ -933,7 +1067,7 @@ Mount a volume at `/app/backend/uploads`, or use `STORAGE_DRIVER=cloudinary`.
 | Uploads vanish after a restart | Ephemeral filesystem. Mount a volume or switch to `STORAGE_DRIVER=cloudinary`. |
 | `Supabase is not reachable: ... are not both set` | `SUPABASE_SERVICE_ROLE_KEY` is missing from `backend/.env`. Project Settings → API Keys → **service_role (secret)**. |
 | `... is a "anon" key, not the service_role key` | The anon key was pasted into the service-role slot. Row-level security is default-deny, so it can read nothing. |
-| `the schema is missing` | Apply `backend/supabase/migrations/001_schema.sql` through `006_distinct_helpers.sql`, in order. |
+| `the schema is missing` | Apply `backend/supabase/migrations/001_schema.sql` through `008_offboarding.sql`, in order. |
 | `535-5.7.8 Username and Password not accepted` | Gmail rejected the credentials. You need 2-Step Verification on, and a 16-character **App Password** — not the account password. If App Passwords repeatedly fail, 2-Step Verification is almost certainly not enabled: without it the option to create one does not exist, so whatever string you have will never authenticate. See [Email](#email). |
 | Twilio `401 ... account ... with status 4 is not active` | The Twilio account is suspended or closed — not a credentials problem. Reactivate it in the Twilio console. Until then keep `SMS_PROVIDER=console`. |
 | Nobody can request an OTP; every attempt returns a 502 | Both delivery channels are failing at once. The API only errors when *neither* SMS nor email gets through. Set `SMS_PROVIDER=console` to unblock attendance while you fix the provider. |

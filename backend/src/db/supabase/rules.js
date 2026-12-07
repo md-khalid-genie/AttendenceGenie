@@ -114,6 +114,73 @@ const rules = {
     owner: { trim: true, maxlength: 80 },
     note: { trim: true, maxlength: 1000 },
   },
+
+  /**
+   * Offboarding. `exitCode` is uppercased for the same reason `employeeId`
+   * is: the admin UI searches by it and it is unique, so 'exit-1001' and
+   * 'EXIT-1001' must not be able to exist as two different exits.
+   */
+  ExitRequest: {
+    exitCode: { trim: true, uppercase: true, maxlength: 32 },
+    reason: { trim: true, maxlength: 2000 },
+    decisionNote: { trim: true, maxlength: 1000 },
+    exitInterviewNotes: { trim: true, maxlength: 4000 },
+    notes: { trim: true, maxlength: 2000 },
+  },
+
+  ExitClearance: {
+    assetsPending: { trim: true, maxlength: 1000 },
+    remarks: { trim: true, maxlength: 2000 },
+  },
+
+  ExitDocument: {
+    referenceNo: { trim: true, uppercase: true, maxlength: 64 },
+    revokeReason: { trim: true, maxlength: 1000 },
+    notes: { trim: true, maxlength: 1000 },
+  },
+
+  ExitSettlement: {
+    currency: { trim: true, uppercase: true, maxlength: 8 },
+    paymentReference: { trim: true, maxlength: 120 },
+    remarks: { trim: true, maxlength: 2000 },
+  },
+
+  SalaryStructure: {
+    // Uppercased for the same reason employeeId is: it is searched by exact
+    // value, so 'sal-1001' and 'SAL-1001' must not become two structures.
+    structureCode: { trim: true, uppercase: true, maxlength: 32 },
+    currency: { trim: true, uppercase: true, maxlength: 8 },
+    notes: { trim: true, maxlength: 2000 },
+  },
+
+  PayrollRun: {
+    runCode: { trim: true, uppercase: true, maxlength: 32 },
+    label: { trim: true, maxlength: 120 },
+    currency: { trim: true, uppercase: true, maxlength: 8 },
+    notes: { trim: true, maxlength: 2000 },
+    cancelReason: { trim: true, maxlength: 1000 },
+  },
+
+  Payslip: {
+    payslipNo: { trim: true, uppercase: true, maxlength: 48 },
+    employeeId: { trim: true, uppercase: true, maxlength: 32 },
+    employeeName: { trim: true, maxlength: 120 },
+    department: { trim: true, maxlength: 80 },
+    designation: { trim: true, maxlength: 120 },
+    paymentReference: { trim: true, maxlength: 120 },
+    remarks: { trim: true, maxlength: 2000 },
+  },
+
+  DistributionLog: {
+    employeeId: { trim: true, uppercase: true, maxlength: 32 },
+    employeeName: { trim: true, maxlength: 120 },
+    // Not lowercased: this records the address that was actually used, and
+    // rewriting it would hide a mis-addressed send rather than evidence it.
+    recipient: { trim: true, maxlength: 200 },
+    subject: { trim: true, maxlength: 200 },
+    provider: { trim: true, maxlength: 40 },
+    error: { trim: true, maxlength: 1000 },
+  },
 };
 
 /**

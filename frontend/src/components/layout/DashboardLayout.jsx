@@ -18,6 +18,9 @@ const TITLES = {
   '/admin/qr': 'Attendance QR',
   '/admin/employees': 'Employee Management',
   '/admin/leaves': 'Leave Management',
+  '/admin/onboarding': 'Onboarding',
+  '/admin/offboarding': 'Exit Management',
+  '/admin/payroll': 'Payroll Management',
   '/admin/shifts': 'Shifts & Roster',
   '/admin/locations': 'Office Locations & Geofence',
   '/admin/backgrounds': 'Workplace Reference Images',
@@ -61,6 +64,8 @@ export default function DashboardLayout({ requireAdmin = false }) {
         pendingLeaves: k.pendingLeaves,
         pendingCorrections: k.pendingCorrections,
         onboardingPending: k.onboardingPending,
+        exitsPending: k.exitsPending,
+        payrollOpen: k.payrollOpen,
       });
     } catch {
       // A failed badge refresh must not break the page the user is on.

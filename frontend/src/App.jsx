@@ -31,6 +31,8 @@ const EmployeeList = lazy(() => import('./pages/admin/EmployeeList'));
 const EmployeeDetail = lazy(() => import('./pages/admin/EmployeeDetail'));
 const LeaveAdmin = lazy(() => import('./pages/admin/LeaveAdmin'));
 const Onboarding = lazy(() => import('./pages/admin/Onboarding'));
+const Offboarding = lazy(() => import('./pages/admin/Offboarding'));
+const Payroll = lazy(() => import('./pages/admin/Payroll'));
 const ShiftManagement = lazy(() => import('./pages/admin/ShiftManagement'));
 const LocationManagement = lazy(() => import('./pages/admin/LocationManagement'));
 const BackgroundReferences = lazy(() => import('./pages/admin/BackgroundReferences'));
@@ -81,6 +83,8 @@ export default function App() {
           <Route path="/admin/employees" element={<EmployeeList />} />
           <Route path="/admin/employees/:id" element={<EmployeeDetail />} />
           <Route path="/admin/onboarding" element={<Onboarding />} />
+          <Route path="/admin/offboarding" element={<Offboarding />} />
+          <Route path="/admin/payroll" element={<Payroll />} />
           <Route path="/admin/leaves" element={<LeaveAdmin />} />
           <Route path="/admin/shifts" element={<ShiftManagement />} />
           <Route path="/admin/locations" element={<LocationManagement />} />

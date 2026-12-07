@@ -847,6 +847,523 @@ function inQuery(req, needle) {
   });
 
   // ── boot check ──────────────────────────────────────────────────────────
+  section('Offboarding');
+
+  const { ExitRequest, ExitClearance, ExitDocument, ExitSettlement } = require('../src/models');
+  const offboarding = require('../src/controllers/offboarding.controller');
+
+  await it('each offboarding model points at its own table', async () => {
+    const seen = {};
+    for (const [name, Model] of Object.entries({
+      ExitRequest,
+      ExitClearance,
+      ExitDocument,
+      ExitSettlement,
+    })) {
+      expect();
+      // eslint-disable-next-line no-await-in-loop
+      await Model.find({});
+      seen[name] = only().path;
+    }
+    assert.deepStrictEqual(seen, {
+      ExitRequest: '/rest/v1/exit_requests',
+      ExitClearance: '/rest/v1/exit_clearances',
+      ExitDocument: '/rest/v1/exit_documents',
+      ExitSettlement: '/rest/v1/exit_settlements',
+    });
+  });
+
+  await it('the live-exit queue asks for pending or approved, newest first', async () => {
+    expect();
+    await ExitRequest.find({ status: { $in: ['pending', 'approved'] } }).sort({ createdAt: -1 });
+    const req = only();
+    inQuery(req, 'status=in.(pending,approved)');
+    inQuery(req, 'order=created_at.desc');
+  });
+
+  await it('a clearance status filter selects the exit FK column', async () => {
+    expect();
+    await ExitClearance.find({ status: 'blocked' }).select('exitRequest').lean();
+    const req = only();
+    inQuery(req, 'status=eq.blocked');
+    assert.ok(
+      /select=[^&]*exit_request_id/.test(req.query),
+      `expected exit_request_id in the projection: ${req.query}`
+    );
+  });
+
+  await it('an exit insert uppercases the code and maps both date twins', async () => {
+    expect(rows([{ id: 'e1', exit_code: 'EXIT-ABC123' }]));
+    await ExitRequest.create({
+      exitCode: '  exit-abc123 ',
+      employee: 'emp1',
+      resignationDate: '2026-12-07',
+      resignationDateAt: new Date('2026-12-07T00:00:00.000Z'),
+      lastWorkingDate: '2027-01-06',
+      lastWorkingDateAt: new Date('2027-01-06T00:00:00.000Z'),
+      noticePeriodDays: 30,
+      createdBy: 'u1',
+    });
+    const req = only();
+    assert.strictEqual(req.method, 'POST');
+    const [row] = req.body;
+    // Uniquely indexed and searched by exact value, so it must be folded.
+    assert.strictEqual(row.exit_code, 'EXIT-ABC123');
+    assert.strictEqual(row.employee_id, 'emp1');
+    assert.strictEqual(row.resignation_date, '2026-12-07');
+    assert.strictEqual(row.resignation_date_at, '2026-12-07T00:00:00.000Z');
+    assert.strictEqual(row.last_working_date_at, '2027-01-06T00:00:00.000Z');
+    assert.strictEqual(row.notice_period_days, 30);
+    assert.strictEqual(row.created_by, 'u1');
+    // Defaults are keyed by column; a camelCase default would have produced a
+    // column Postgres does not have.
+    assert.strictEqual(row.status, 'pending');
+    assert.strictEqual(row.stage, 'request');
+    // Three-valued on purpose: absent means "not yet judged".
+    assert.ok(!('rehire_eligible' in row), 'rehire_eligible must not be defaulted to false');
+  });
+
+  await it('a settlement insert never writes the generated money columns', async () => {
+    expect(rows([{ id: 's1' }]));
+    await ExitSettlement.create({ exitRequest: 'e1', pendingSalary: 50000 });
+    const [row] = only().body;
+    assert.strictEqual(row.exit_request_id, 'e1');
+    assert.strictEqual(row.pending_salary, 50000);
+    for (const generated of ['gross_amount', 'total_deductions', 'net_amount']) {
+      assert.ok(
+        !(generated in row),
+        `${generated} is GENERATED ALWAYS; writing it makes Postgres reject the insert`
+      );
+    }
+  });
+
+  await it('an exit document embeds both user refs with FK hints', async () => {
+    expect();
+    await ExitDocument.findById('d1')
+      .populate('issuedBy', 'name')
+      .populate('uploadedBy', 'name');
+    const req = only();
+    // Two foreign keys into users; without the hint PostgREST calls it ambiguous.
+    inQuery(req, 'users!issued_by(');
+    inQuery(req, 'users!uploaded_by(');
+  });
+
+  await it('a clearance update writes the clearance row, not the exit', async () => {
+    expect(rows([{ id: 'c1', exit_request_id: 'e1', department: 'it', status: 'cleared' }]));
+    await ExitClearance.findOneAndUpdate(
+      { _id: 'c1' },
+      { status: 'cleared', clearedBy: 'u1' },
+      { new: true }
+    );
+    const req = only();
+    assert.strictEqual(req.method, 'PATCH');
+    assert.strictEqual(req.path, '/rest/v1/exit_clearances');
+    assert.strictEqual(req.body.cleared_by, 'u1');
+  });
+
+  // ── the judgements the module turns on ──────────────────────────────────
+
+  const { clearanceSummary, documentSummary: exitDocSummary, settlementSummary, blockers: exitBlockers, progressFor } =
+    offboarding.internals;
+
+  await it('an empty clearance set is never complete', async () => {
+    const summary = clearanceSummary([]);
+    assert.strictEqual(
+      summary.complete,
+      false,
+      'no departments asked is not the same as every department cleared'
+    );
+  });
+
+  await it('a department that has not answered is not a department that cleared', async () => {
+    const summary = clearanceSummary([
+      { department: 'it', status: 'cleared', duesAmount: 0 },
+      { department: 'finance', status: 'pending', duesAmount: 0 },
+    ]);
+    assert.strictEqual(summary.outstanding, 1);
+    assert.strictEqual(summary.complete, false);
+  });
+
+  await it('dues on a non-cleared department count toward what is owed', async () => {
+    const summary = clearanceSummary([
+      { department: 'it', status: 'blocked', duesAmount: 1500 },
+      // Already cleared, so its figure is settled and must not be double-counted.
+      { department: 'finance', status: 'cleared', duesAmount: 900 },
+    ]);
+    assert.strictEqual(summary.duesOutstanding, 1500);
+    assert.deepStrictEqual(summary.blockedBy, ['it']);
+    assert.strictEqual(summary.complete, false);
+  });
+
+  await it('a revoked relieving letter is a missing relieving letter', async () => {
+    const summary = exitDocSummary([
+      { docType: 'relieving_letter', status: 'revoked' },
+      { docType: 'experience_letter', status: 'issued' },
+    ]);
+    assert.ok(
+      summary.missingRequired.includes('relieving_letter'),
+      'a revoked letter was counted as delivered — the company withdrew that document'
+    );
+    assert.ok(!summary.missingRequired.includes('experience_letter'));
+    assert.strictEqual(summary.complete, false);
+  });
+
+  await it('a letter marked not applicable does not block the exit', async () => {
+    const summary = exitDocSummary([
+      { docType: 'relieving_letter', status: 'issued' },
+      { docType: 'experience_letter', status: 'not_applicable' },
+    ]);
+    assert.deepStrictEqual(summary.missingRequired, []);
+    assert.strictEqual(summary.complete, true);
+  });
+
+  await it('a settlement whose recovery lines fall short of recorded dues is flagged', async () => {
+    const clearances = [{ department: 'it', status: 'blocked', duesAmount: 1500 }];
+    const short = settlementSummary(
+      { status: 'computed', assetRecovery: 0, advanceRecovery: 0, grossAmount: 10, totalDeductions: 0, netAmount: 10 },
+      clearances
+    );
+    assert.strictEqual(short.duesFromClearances, 1500);
+    assert.strictEqual(short.duesCovered, false);
+
+    const covered = settlementSummary(
+      { status: 'computed', assetRecovery: 1500, advanceRecovery: 0, grossAmount: 10, totalDeductions: 1500, netAmount: -1490 },
+      clearances
+    );
+    assert.strictEqual(covered.duesCovered, true);
+  });
+
+  await it('a missing settlement row reads as pending, not as paid', async () => {
+    const summary = settlementSummary(null, []);
+    assert.strictEqual(summary.exists, false);
+    assert.strictEqual(summary.status, 'pending');
+    assert.strictEqual(summary.complete, false);
+  });
+
+  await it('incomplete clearance blocks the clearance phase and names who blocked it', async () => {
+    const summaries = {
+      clearance: clearanceSummary([
+        { department: 'it', status: 'blocked', duesAmount: 0 },
+        { department: 'hr', status: 'pending', duesAmount: 0 },
+      ]),
+      documents: exitDocSummary([]),
+      settlement: settlementSummary(null, []),
+    };
+    const out = exitBlockers({ status: 'approved', stage: 'clearance' }, 'clearance', summaries);
+    assert.ok(out.length >= 2, `expected both blockers, got ${JSON.stringify(out)}`);
+    assert.ok(out.join(' ').includes('it'), 'the blocking department should be named');
+  });
+
+  await it('an unapproved exit cannot leave the request phase', async () => {
+    const summaries = {
+      clearance: clearanceSummary([]),
+      documents: exitDocSummary([]),
+      settlement: settlementSummary(null, []),
+    };
+    assert.deepStrictEqual(
+      exitBlockers({ status: 'pending', stage: 'request' }, 'request', summaries),
+      ['the exit request has not been approved yet']
+    );
+    assert.deepStrictEqual(
+      exitBlockers({ status: 'approved', stage: 'request' }, 'request', summaries),
+      []
+    );
+  });
+
+  await it('a settlement that is computed but not paid still blocks', async () => {
+    const summaries = {
+      clearance: clearanceSummary([]),
+      documents: exitDocSummary([]),
+      settlement: settlementSummary(
+        { status: 'computed', assetRecovery: 0, advanceRecovery: 0, grossAmount: 0, totalDeductions: 0, netAmount: 0 },
+        []
+      ),
+    };
+    const out = exitBlockers({ status: 'approved', stage: 'settlement' }, 'settlement', summaries);
+    assert.ok(
+      out.some((b) => b.includes('not paid')),
+      `expected an unpaid-settlement blocker, got ${JSON.stringify(out)}`
+    );
+  });
+
+  await it('progress only reaches 100 when the exit is actually completed', async () => {
+    const summaries = {
+      clearance: { complete: true },
+      documents: { complete: true },
+      settlement: { complete: true },
+    };
+    assert.strictEqual(progressFor({ status: 'approved', stage: 'settlement' }, summaries), 100);
+    assert.strictEqual(progressFor({ status: 'completed', stage: 'completed' }, summaries), 100);
+    // A rejected exit is at zero however much paperwork was done first.
+    assert.strictEqual(progressFor({ status: 'rejected', stage: 'request' }, summaries), 0);
+  });
+
+  section('Payroll');
+
+  const { SalaryStructure, PayrollRun, Payslip, DistributionLog } = require('../src/models');
+  const payroll = require('../src/controllers/payroll.controller');
+  const dtUtil = require('../src/utils/datetime');
+
+  await it('each payroll model points at its own table', async () => {
+    const seen = {};
+    for (const [name, Model] of Object.entries({
+      SalaryStructure,
+      PayrollRun,
+      Payslip,
+      DistributionLog,
+    })) {
+      expect();
+      // eslint-disable-next-line no-await-in-loop
+      await Model.find({});
+      seen[name] = only().path;
+    }
+    assert.deepStrictEqual(seen, {
+      SalaryStructure: '/rest/v1/salary_structures',
+      PayrollRun: '/rest/v1/payroll_runs',
+      Payslip: '/rest/v1/payslips',
+      DistributionLog: '/rest/v1/payroll_distribution_logs',
+    });
+  });
+
+  await it('the live-structure lookup asks for one employee at status active', async () => {
+    expect();
+    await SalaryStructure.findOne({ employee: 'a'.repeat(24), status: 'active' });
+    const req = only();
+    inQuery(req, 'employee_id=eq.' + 'a'.repeat(24));
+    inQuery(req, 'status=eq.active');
+  });
+
+  await it('the open-runs filter excludes cancelled rather than listing the rest', async () => {
+    expect();
+    await PayrollRun.countDocuments({ status: { $ne: 'cancelled' } });
+    inQuery(only(), 'status=neq.cancelled');
+  });
+
+  await it('a payslip insert omits every generated total', async () => {
+    expect(rows([{ id: 'x' }]));
+    await Payslip.create({
+      payslipNo: 'PS-202612-ABCDE',
+      payrollRun: 'b'.repeat(24),
+      employee: 'c'.repeat(24),
+      periodMonth: 12,
+      periodYear: 2026,
+      basic: 40000,
+    });
+    // supabase-js posts an array of rows, even for one.
+    const [body] = only().body;
+    for (const col of ['gross_earnings', 'total_deductions', 'net_pay', 'ctc_total', 'period_key']) {
+      assert.ok(!(col in body), `generated column ${col} must not be sent on insert`);
+    }
+    // ... while the components and the defaults still are.
+    assert.strictEqual(body.basic, 40000);
+    assert.strictEqual(body.status, 'draft');
+    assert.strictEqual(body.is_adjusted, false);
+  });
+
+  await it('a salary-structure insert omits its generated totals too', async () => {
+    expect(rows([{ id: 'x' }]));
+    await SalaryStructure.create({
+      structureCode: 'SAL-ABCDEF',
+      employee: 'd'.repeat(24),
+      effectiveFrom: '2026-01-01',
+      basic: 1,
+    });
+    const [body] = only().body;
+    for (const col of ['gross_monthly', 'deductions_monthly', 'net_monthly', 'ctc_monthly', 'ctc_annual']) {
+      assert.ok(!(col in body), `generated column ${col} must not be sent on insert`);
+    }
+    assert.strictEqual(body.currency, 'INR');
+    assert.strictEqual(body.pay_frequency, 'monthly');
+  });
+
+  await it('a structure code is uppercased and trimmed on the way in', async () => {
+    expect(rows([{ id: 'x' }]));
+    await SalaryStructure.create({
+      structureCode: '  sal-abcdef  ',
+      employee: 'd'.repeat(24),
+      effectiveFrom: '2026-01-01',
+    });
+    assert.strictEqual(only().body[0].structure_code, 'SAL-ABCDEF');
+  });
+
+  await it('the payslip period filter uses the month and year columns, not the derived key', async () => {
+    expect();
+    await Payslip.find({ periodYear: 2026, periodMonth: 12 });
+    const req = only();
+    inQuery(req, 'period_year=eq.2026');
+    inQuery(req, 'period_month=eq.12');
+  });
+
+  await it('the attendance pull for a run is one ranged request, not one per day', async () => {
+    expect();
+    await Attendance.find({
+      employee: { $in: ['e'.repeat(24), 'f'.repeat(24)] },
+      date: { $gte: '2026-12-01', $lte: '2026-12-31' },
+    })
+      .select('employee date status')
+      .lean();
+    const req = only();
+    inQuery(req, 'date=gte.2026-12-01');
+    inQuery(req, 'date=lte.2026-12-31');
+    assert.strictEqual(requests.length, 1);
+  });
+
+  await it('a distribution log embed names both of its user FKs distinctly', async () => {
+    expect();
+    await DistributionLog.find({}).populate('requestedBy', 'name email');
+    assert.ok(
+      /requested_by/.test(only().query),
+      `expected the embed to be disambiguated by FK column, got ${only().query}`
+    );
+  });
+
+  // ── the judgements, asserted directly ──────────────────────────────────
+  const { attendanceDays, lopDeductionFor, runBlockers, runWarnings, periodBounds } =
+    payroll.internals;
+
+  const december = () => {
+    const { start, end } = periodBounds(12, 2026);
+    return dtUtil.dateKeyRange(start, end, 31);
+  };
+
+  await it('a period runs from its first day to its last, however long the month', async () => {
+    assert.deepStrictEqual(periodBounds(2, 2026), {
+      start: '2026-02-01',
+      end: '2026-02-28',
+      calendarDays: 28,
+    });
+    // 2024 was a leap year; the month length is read from the calendar, not
+    // assumed to be 30.
+    assert.strictEqual(periodBounds(2, 2024).calendarDays, 29);
+  });
+
+  await it('weekends and holidays are not working days', async () => {
+    const out = attendanceDays({
+      dayKeys: december(),
+      weeklyOffs: [0, 6],
+      holidayKeys: ['2026-12-25'],
+      byDate: new Map(),
+    });
+    // December 2026 has 31 days, 8 of them Saturday or Sunday, and the 25th
+    // (a Friday) is a holiday.
+    assert.strictEqual(out.workingDays, 22);
+  });
+
+  await it('a day marked absent is loss of pay', async () => {
+    const byDate = new Map([['2026-12-02', { status: 'absent' }]]);
+    const out = attendanceDays({ dayKeys: december(), weeklyOffs: [0, 6], holidayKeys: [], byDate });
+    assert.strictEqual(out.lopDays, 1);
+  });
+
+  await it('a half day is half a day of loss of pay, not a whole one', async () => {
+    const byDate = new Map([['2026-12-02', { status: 'half_day' }]]);
+    const out = attendanceDays({ dayKeys: december(), weeklyOffs: [0, 6], holidayKeys: [], byDate });
+    assert.strictEqual(out.lopDays, 0.5);
+  });
+
+  await it('approved leave is paid, not deducted', async () => {
+    const byDate = new Map([['2026-12-02', { status: 'on_leave' }]]);
+    const out = attendanceDays({ dayKeys: december(), weeklyOffs: [0, 6], holidayKeys: [], byDate });
+    assert.strictEqual(out.lopDays, 0);
+  });
+
+  await it('a working day with NO attendance record is never a deduction', async () => {
+    // The single most consequential judgement in the module: a gap in the
+    // attendance data must not quietly shrink somebody's salary.
+    const out = attendanceDays({
+      dayKeys: december(),
+      weeklyOffs: [0, 6],
+      holidayKeys: [],
+      byDate: new Map(),
+    });
+    assert.strictEqual(out.lopDays, 0);
+    assert.strictEqual(out.unmarkedDays, out.workingDays);
+    assert.strictEqual(out.paidDays, out.workingDays);
+  });
+
+  await it('a missing record on a weekend or holiday is not even unmarked', async () => {
+    const out = attendanceDays({
+      dayKeys: december(),
+      weeklyOffs: [0, 6],
+      holidayKeys: ['2026-12-25'],
+      byDate: new Map(),
+    });
+    assert.strictEqual(out.unmarkedDays, 22);
+  });
+
+  await it('paid days are working days less loss of pay', async () => {
+    const byDate = new Map([
+      ['2026-12-02', { status: 'absent' }],
+      ['2026-12-03', { status: 'half_day' }],
+      ['2026-12-04', { status: 'present' }],
+    ]);
+    const out = attendanceDays({ dayKeys: december(), weeklyOffs: [0, 6], holidayKeys: [], byDate });
+    assert.strictEqual(out.lopDays, 1.5);
+    assert.strictEqual(out.paidDays, out.workingDays - 1.5);
+  });
+
+  await it('a day of loss of pay costs a working day of salary, not a thirtieth', async () => {
+    // 23 working days in the month, so one day is gross/23 — not gross/30.
+    assert.strictEqual(lopDeductionFor(69000, 1, 23), 3000);
+    assert.strictEqual(lopDeductionFor(69000, 2.5, 23), 7500);
+  });
+
+  await it('loss of pay with no working days does not divide by zero', async () => {
+    assert.strictEqual(lopDeductionFor(69000, 1, 0), 0);
+    assert.strictEqual(lopDeductionFor(69000, 0, 23), 0);
+  });
+
+  await it('a run with no payslips is blocked, and says so first', async () => {
+    const out = runBlockers({ payDate: '2026-12-01' }, []);
+    assert.strictEqual(out.length, 1);
+    assert.ok(out[0].includes('No payslips'));
+  });
+
+  await it('draft payslips and a missing pay date both block a run', async () => {
+    const out = runBlockers({ payDate: null }, [
+      { status: 'draft', netPay: 100, unmarkedDays: 0 },
+      { status: 'finalized', netPay: 100, unmarkedDays: 0 },
+    ]);
+    assert.ok(out.some((b) => b.includes('draft')));
+    assert.ok(out.some((b) => b.includes('pay date')));
+  });
+
+  await it('a negative net pay is named with the employee it belongs to', async () => {
+    const out = runBlockers({ payDate: '2026-12-01' }, [
+      { status: 'finalized', netPay: -500, unmarkedDays: 0, employeeName: 'Asha' },
+    ]);
+    assert.ok(
+      out.some((b) => b.includes('negative') && b.includes('Asha')),
+      `expected the name in the blocker, got ${JSON.stringify(out)}`
+    );
+  });
+
+  await it('days with no attendance record warn but do not block', async () => {
+    const slips = [{ status: 'finalized', netPay: 100, unmarkedDays: 3 }];
+    const blocked = runBlockers({ payDate: '2026-12-01' }, slips);
+    const warned = runWarnings(slips);
+    assert.deepStrictEqual(blocked, []);
+    assert.ok(
+      warned.some((w) => w.includes('no attendance')),
+      `expected a warning about unmarked days, got ${JSON.stringify(warned)}`
+    );
+  });
+
+  await it('a hand-adjusted payslip is flagged to whoever approves the run', async () => {
+    const warned = runWarnings([
+      { status: 'finalized', netPay: 100, unmarkedDays: 0, isAdjusted: true },
+    ]);
+    assert.ok(warned.some((w) => w.includes('adjusted by hand')));
+  });
+
+  await it('a clean, finalised run has nothing blocking it', async () => {
+    const out = runBlockers({ payDate: '2026-12-01' }, [
+      { status: 'finalized', netPay: 64850, unmarkedDays: 0 },
+      { status: 'paid', netPay: 51000, unmarkedDays: 0 },
+    ]);
+    assert.deepStrictEqual(out, []);
+  });
+
   section('Startup verification');
 
   await it('a reachable project reports its employee count', async () => {

@@ -16,6 +16,8 @@ import {
   Sun,
   UserCog,
   UserRoundSearch,
+  UserRoundX,
+  IndianRupee,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -50,6 +52,18 @@ const ADMIN_NAV = [
         label: 'Onboarding',
         icon: UserRoundSearch,
         badge: 'onboardingPending',
+      },
+      {
+        to: '/admin/offboarding',
+        label: 'Offboarding',
+        icon: UserRoundX,
+        badge: 'exitsPending',
+      },
+      {
+        to: '/admin/payroll',
+        label: 'Payroll',
+        icon: IndianRupee,
+        badge: 'payrollOpen',
       },
       { to: '/admin/leaves', label: 'Leave Management', icon: CalendarDays, badge: 'pendingLeaves' },
       { to: '/admin/shifts', label: 'Shifts & Roster', icon: Clock },

@@ -13,6 +13,7 @@ import {
   QrCode as QrCodeIcon,
   RefreshCw,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   Smartphone,
   X,
@@ -61,6 +62,9 @@ export default function AttendanceQr() {
   const [rotateOpen, setRotateOpen] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [scansToday, setScansToday] = useState(0);
+  // Which of the server's addresses to encode. Empty means "let the server
+  // choose", which is right on a machine with one network.
+  const [hostPick, setHostPick] = useState('');
 
   const copyTimer = useRef(null);
 
@@ -91,7 +95,7 @@ export default function AttendanceQr() {
     setLoadingQr(true);
     setError(null);
     try {
-      const res = await qrApi.primary(officeId);
+      const res = await qrApi.primary(officeId, hostPick || undefined);
       setQr(res.data);
       setScansToday(0);
     } catch (err) {
@@ -100,7 +104,7 @@ export default function AttendanceQr() {
     } finally {
       setLoadingQr(false);
     }
-  }, [officeId]);
+  }, [officeId, hostPick]);
 
   useEffect(() => {
     loadQr();
@@ -179,29 +183,71 @@ export default function AttendanceQr() {
   };
 
   /**
-   * Warn only when the URL genuinely cannot work.
+   * Everything standing between this code and a working scan, named plainly.
    *
-   * Browsers allow the camera and GPS on a *secure context*, which is HTTPS
-   * **or** localhost. So a localhost code is fine for testing on this machine
-   * and gets no banner — flagging it would be noise on every local run.
+   * Three separate things break a phone scan, and they fail in ways that look
+   * identical from the admin's chair — the employee just says "nothing
+   * happened". So each is called out on its own:
    *
-   * A plain-HTTP LAN or public address is the case that actually breaks: the
-   * camera API is simply absent there, so the code is unusable from a phone no
-   * matter how it is displayed. That one still warns.
+   *  1. The address is one this machine does not answer on. The phone shows
+   *     ERR_CONNECTION_REFUSED. The server now corrects this itself, so the
+   *     note says what to fix rather than warning of a break.
+   *  2. The page is plain HTTP on a LAN address. Browsers allow the camera and
+   *     GPS only on a secure context — HTTPS, or localhost. So a localhost
+   *     code is fine for testing here and gets no banner, while a LAN address
+   *     over HTTP is unusable no matter how it is displayed.
+   *  3. The certificate is for an IP address, so no public authority can sign
+   *     it. The phone shows a warning, and until it is accepted Chrome treats
+   *     the page as insecure and withholds the camera and GPS. The scan opens
+   *     and then stalls, which is the most confusing failure of the three.
    */
-  const urlWarning = (() => {
-    if (!qr?.attendanceUrl) return null;
+  const notices = (() => {
+    if (!qr?.attendanceUrl) return [];
+    let u;
     try {
-      const u = new URL(qr.attendanceUrl);
-      if (u.protocol === 'https:') return null;
-      if (['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return null;
-      return {
-        level: 'danger',
-        text: `This code points at ${u.origin}, which is not HTTPS. Phones block the camera and GPS on insecure pages, so scanning it will fail. Serve the site over HTTPS, set FRONTEND_URL, then replace this code.`,
-      };
+      u = new URL(qr.attendanceUrl);
     } catch {
-      return null;
+      return [];
     }
+
+    const host = qr.host;
+    const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(u.hostname);
+    const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+    const list = [];
+
+    if (host?.source === 'unreachable') {
+      list.push({
+        level: 'danger',
+        icon: AlertTriangle,
+        title: 'This code points nowhere',
+        body: `FRONTEND_URL is set to ${host.configured}, which this server does not answer on, and there is no network address to use instead. A phone scanning this gets "site can't be reached".`,
+      });
+    } else if (host?.source === 'auto') {
+      list.push({
+        level: 'warning',
+        icon: AlertTriangle,
+        title: 'FRONTEND_URL is out of date',
+        body: `It still says ${host.configured}, an address this machine no longer holds — so the code was pointed at ${host.resolved} instead, which works. Set FRONTEND_URL to ${u.protocol}//${host.resolved} so the code does not depend on that correction.`,
+      });
+    }
+
+    if (u.protocol !== 'https:' && !isLocal) {
+      list.push({
+        level: 'danger',
+        icon: Lock,
+        title: 'This code will not work on a phone',
+        body: `It points at ${u.origin}, which is not HTTPS. Phones block the camera and GPS on an insecure page, so scanning it fails however it is displayed. Serve the site over HTTPS and set FRONTEND_URL.`,
+      });
+    } else if (u.protocol === 'https:' && isIp) {
+      list.push({
+        level: 'info',
+        icon: ShieldAlert,
+        title: 'Each phone must trust this certificate once',
+        body: `No public authority can issue a certificate for a bare IP like ${u.hostname}, so a phone that has never seen this network shows a privacy warning. Clicking through is not enough: the browser still counts the page as insecure and withholds the camera and GPS, so the scan opens and then stalls at the selfie. Open ${u.origin}/rootCA.crt on the phone once, accept the warning that one time, and install the certificate it downloads. A real hostname with a public certificate removes the step for good.`,
+      });
+    }
+
+    return list;
   })();
 
   const office = offices.find((o) => String(o.id || o._id) === String(officeId));
@@ -355,17 +401,42 @@ export default function AttendanceQr() {
                 </div>
               </div>
 
-              {urlWarning && (
+              {/*
+                On a laptop the "network" is rarely one network: there is the
+                office Wi-Fi, and then a handful of virtual adapters from VPNs,
+                hotspots and WSL that look identical in a list but that a phone
+                cannot reach. The server ranks them and picks, which is right
+                nearly always — this is the escape hatch for when it is not.
+              */}
+              {qr.host?.candidates?.length > 1 && (
                 <div className="mt-4">
-                  <Alert
-                    variant={urlWarning.level}
-                    title="This code will not work on a phone"
-                    icon={Lock}
+                  <Field
+                    label="Network this code points at"
+                    hint="Choose the network your employees' phones are on. A virtual adapter is reachable from this machine only."
                   >
-                    {urlWarning.text}
-                  </Alert>
+                    <Select
+                      value={hostPick || qr.host.resolved.split(':')[0]}
+                      onChange={(e) => setHostPick(e.target.value)}
+                      disabled={loadingQr}
+                    >
+                      {qr.host.candidates.map((c) => (
+                        <option key={c.address} value={c.address}>
+                          {c.address} — {c.interface}
+                          {c.virtual ? ' (virtual)' : ''}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
                 </div>
               )}
+
+              {notices.map((n) => (
+                <div key={n.title} className="mt-4">
+                  <Alert variant={n.level} title={n.title} icon={n.icon}>
+                    {n.body}
+                  </Alert>
+                </div>
+              ))}
             </div>
           </Card>
 
@@ -401,6 +472,7 @@ export default function AttendanceQr() {
             <Card>
               <CardHeader title="Usage" icon={History} />
               <div className="divide-y divide-slateish-100 px-5">
+                <Row label="Points at" value={qr.host?.resolved || '—'} />
                 <Row label="Total scans" value={qr.scanCount ?? 0} />
                 <Row label="Scans since you opened this page" value={scansToday} />
                 <Row label="In use since" value={timeAgo(qr.createdAt)} />

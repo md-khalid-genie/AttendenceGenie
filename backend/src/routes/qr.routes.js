@@ -21,6 +21,7 @@ const rotateSchema = z.object({
 router.use(requireAuth, requireAdmin);
 
 // Literal paths before '/:id', or 'primary' is parsed as an ObjectId.
+router.get('/hosts', ctrl.hosts);
 router.get('/primary', validate(ctrl.schemas.primaryQuerySchema, 'query'), ctrl.getPrimary);
 router.post('/primary/rotate', validate(rotateSchema), ctrl.rotatePrimary);
 

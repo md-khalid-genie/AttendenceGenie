@@ -9,6 +9,7 @@ const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const audit = require('../services/audit.service');
 const { hydrateArrayRefs } = require('../db/hydrate');
+const { lanAddresses, bestLanAddress, holdsAddress, isIpv4 } = require('../utils/network');
 
 const generateSchema = z.object({
   officeLocation: z.string().regex(/^[a-f\d]{24}$/i, 'Select an office location'),
@@ -30,9 +31,96 @@ const listSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
 });
 
+/**
+ * Where the QR should point.
+ *
+ * FRONTEND_URL is configuration, and configuration goes stale. A laptop's DHCP
+ * lease changes and the address baked into every printed code stops existing.
+ * That is the worst failure this feature has, because the phone shows only
+ * ERR_CONNECTION_REFUSED — no error we can explain, no hint of the cause.
+ *
+ * So the configured value is honoured, but verified first:
+ *
+ *   - a hostname ('attend.example.com', 'localhost') is trusted as it stands;
+ *     only DNS can resolve it, and that is not ours to second-guess;
+ *   - an IP address this machine still holds is trusted;
+ *   - an IP address this machine does NOT hold is replaced by the best address
+ *     it does hold, keeping the scheme and the port.
+ *
+ * An admin can also name the host explicitly from the QR screen, which matters
+ * on a machine sitting on more than one real network.
+ */
+function resolveFrontendOrigin(req) {
+  let configured;
+  try {
+    configured = new URL(config.frontendUrl);
+  } catch {
+    configured = new URL('http://localhost:5173');
+  }
+
+  const candidates = lanAddresses().map(({ address, interface: iface, virtual }) => ({
+    address,
+    interface: iface,
+    virtual,
+  }));
+
+  const host = {
+    configured: configured.host,
+    resolved: configured.host,
+    source: 'configured',
+    reachable: true,
+    candidates,
+  };
+
+  const requested = String(req?.query?.host || '').trim();
+  if (requested) {
+    // Only an address this machine really holds. Taking the caller's word for
+    // it would turn every printed code into an open redirect.
+    if (!holdsAddress(requested)) {
+      throw ApiError.badRequest(
+        `This server does not answer on ${requested}, so a code pointing there could not be opened.`,
+        { code: 'UNKNOWN_HOST', details: { host: requested } }
+      );
+    }
+    const picked = new URL(configured.toString());
+    picked.hostname = requested;
+    host.resolved = picked.host;
+    host.source = 'requested';
+    return { origin: picked.origin, host };
+  }
+
+  if (!isIpv4(configured.hostname)) return { origin: configured.origin, host };
+  if (holdsAddress(configured.hostname)) return { origin: configured.origin, host };
+
+  const fallback = bestLanAddress();
+  if (!fallback) {
+    // Configured for an address we do not hold, with no network to fall back
+    // on. Say so, rather than quietly emitting a code that cannot work.
+    host.reachable = false;
+    host.source = 'unreachable';
+    return { origin: configured.origin, host };
+  }
+
+  const corrected = new URL(configured.toString());
+  corrected.hostname = fallback;
+  host.resolved = corrected.host;
+  host.source = 'auto';
+  return { origin: corrected.origin, host };
+}
+
+/**
+ * Resolve once per request. A page of 25 codes all carry the same origin, and
+ * re-reading the network interfaces for each one would be waste.
+ */
+function originFor(req) {
+  if (!req) return { origin: config.frontendUrl, host: null };
+  if (!req.__qrOrigin) req.__qrOrigin = resolveFrontendOrigin(req);
+  return req.__qrOrigin;
+}
+
 /** The URL encoded into the QR image. Scanning it opens the verification flow. */
-function attendanceUrl(token) {
-  return `${config.frontendUrl}/attend/${token}`;
+function attendanceUrl(token, origin) {
+  return `${origin || config.frontendUrl}/attend/${token}`;
 }
 
 async function renderPngDataUrl(url) {
@@ -45,9 +133,10 @@ async function renderPngDataUrl(url) {
 }
 
 /** Shape a QrCode document for the admin UI, including a fresh PNG. */
-async function present(doc, { includeImage = true } = {}) {
+async function present(doc, { includeImage = true, req } = {}) {
   const token = doc.token || (await QrCode.findById(doc._id).select('+token').lean())?.token;
-  const url = attendanceUrl(token);
+  const resolved = originFor(req);
+  const url = attendanceUrl(token, resolved.origin);
   const json = {
     id: doc._id,
     code: doc.code,
@@ -68,6 +157,9 @@ async function present(doc, { includeImage = true } = {}) {
     createdBy: doc.createdBy,
     createdAt: doc.createdAt,
     attendanceUrl: url,
+    // Which address this URL names, and how it was chosen. The QR screen shows
+    // it, so a stale FRONTEND_URL is visible rather than silently worked round.
+    host: resolved.host,
   };
   if (includeImage) json.qrImage = await renderPngDataUrl(url);
   return json;
@@ -132,7 +224,7 @@ const generate = asyncHandler(async (req, res) => {
     meta: { office: office.name, sessionLabel: body.sessionLabel },
   });
 
-  const payload = await present(doc.toObject({ virtuals: false }));
+  const payload = await present(doc.toObject({ virtuals: false }), { req });
   payload.officeLocation = { id: office._id, name: office.name };
   res.status(201).json({ success: true, data: payload });
 });
@@ -166,6 +258,9 @@ async function createPermanent(office, userId) {
 
 const primaryQuerySchema = z.object({
   officeLocation: z.string().regex(/^[a-f\d]{24}$/i, 'Select an office location'),
+  // Optional: encode a specific one of this machine's addresses, for an admin
+  // whose office network is not the one the server would have guessed.
+  host: z.string().trim().max(64).optional(),
 });
 
 /**
@@ -218,7 +313,7 @@ const getPrimary = asyncHandler(async (req, res) => {
     });
   }
 
-  const payload = await present(doc.toObject({ virtuals: false }));
+  const payload = await present(doc.toObject({ virtuals: false }), { req });
   payload.officeLocation = {
     id: office._id,
     name: office.name,
@@ -278,7 +373,7 @@ const rotatePrimary = asyncHandler(async (req, res) => {
     meta: { previous: old?.code || null, office: office.name },
   });
 
-  const payload = await present(fresh.toObject({ virtuals: false }));
+  const payload = await present(fresh.toObject({ virtuals: false }), { req });
   payload.officeLocation = { id: office._id, name: office.name };
   payload.previousCode = old?.code || null;
 
@@ -320,7 +415,7 @@ const list = asyncHandler(async (req, res) => {
   ]);
 
   // The list view doesn't need 25 inline PNGs; the detail view renders them.
-  const data = await Promise.all(docs.map((d) => present(d, { includeImage: false })));
+  const data = await Promise.all(docs.map((d) => present(d, { includeImage: false, req })));
 
   res.json({
     success: true,
@@ -344,7 +439,7 @@ const getOne = asyncHandler(async (req, res) => {
     'department',
   ]);
 
-  const data = await present(doc);
+  const data = await present(doc, { req });
   data.usages = (doc.usages || []).map((u) => ({
     employee: u.employee,
     action: u.action,
@@ -359,7 +454,7 @@ const downloadPng = asyncHandler(async (req, res) => {
   const doc = await QrCode.findById(req.params.id).select('+token code').lean();
   if (!doc) throw ApiError.notFound('QR code not found.');
 
-  const buffer = await QRCode.toBuffer(attendanceUrl(doc.token), {
+  const buffer = await QRCode.toBuffer(attendanceUrl(doc.token, originFor(req).origin), {
     type: 'png',
     errorCorrectionLevel: 'M',
     margin: 2,
@@ -393,7 +488,7 @@ const setActive = asyncHandler(async (req, res) => {
     message: `${doc.isActive ? 'Enabled' : 'Disabled'} ${doc.code}`,
   });
 
-  res.json({ success: true, data: await present(doc.toObject({ virtuals: false }), { includeImage: false }) });
+  res.json({ success: true, data: await present(doc.toObject({ virtuals: false }), { includeImage: false, req }) });
 });
 
 /**
@@ -452,7 +547,7 @@ const regenerate = asyncHandler(async (req, res) => {
 
   res.status(201).json({
     success: true,
-    data: await present(fresh.toObject({ virtuals: false })),
+    data: await present(fresh.toObject({ virtuals: false }), { req }),
   });
 });
 
@@ -476,8 +571,21 @@ const revoke = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { message: `${doc.code} has been revoked.` } });
 });
 
+/**
+ * GET /api/qr/hosts
+ *
+ * The addresses this machine answers on, with the one the QR currently carries
+ * marked. Read-only — asking changes nothing. The QR screen uses it to say out
+ * loud where a phone will be sent, and to offer the alternatives.
+ */
+const hosts = asyncHandler(async (req, res) => {
+  const { origin, host } = originFor(req);
+  res.json({ success: true, data: { origin, ...host } });
+});
+
 module.exports = {
   schemas: { generateSchema, listSchema, primaryQuerySchema },
+  hosts,
   getPrimary,
   rotatePrimary,
   generate,

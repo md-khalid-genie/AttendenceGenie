@@ -193,6 +193,21 @@ async function run() {
     check('QR renders a PNG data URL', String(qr?.qrImage || '').startsWith('data:image/png;base64,'));
     check('QR status is active', qr?.status === 'active');
 
+    // The failure this guards against: FRONTEND_URL naming an address the
+    // machine no longer holds, so every printed code dies on the phone with
+    // ERR_CONNECTION_REFUSED and nothing in the app says why.
+    {
+      const held = require('../src/utils/network').lanAddresses().map((c) => c.address);
+      const host = new URL(qr.attendanceUrl).hostname;
+      const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+      check(
+        'the QR points at an address this machine answers on',
+        !isIp || held.includes(host) || ['127.0.0.1', '0.0.0.0'].includes(host),
+        `${host} (held: ${held.join(', ') || 'none'})`
+      );
+      check('the QR reports which host it resolved, and why', Boolean(qr.host?.source));
+    }
+
     // The token is the part of the URL the phone actually sends back.
     const qrToken = String(qr.attendanceUrl).split('/attend/')[1];
     check('QR token extracted from the URL', Boolean(qrToken) && qrToken.length > 20);
