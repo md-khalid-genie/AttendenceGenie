@@ -1,0 +1,255 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --sidebar-width: 16rem;
+    --sidebar-width-collapsed: 4.5rem;
+    --topbar-height: 4rem;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-slateish-100 text-slateish-800 font-sans antialiased;
+    /* Respect the iPhone notch on the mobile verification screens. */
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  *:focus-visible {
+    @apply outline-none ring-2 ring-accent ring-offset-2 ring-offset-white;
+  }
+
+  /* Keep the scrollbar from looking like a Windows 95 artefact next to the
+     rest of the UI. */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    @apply bg-transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply bg-slateish-300 rounded-full border-2 border-solid border-transparent bg-clip-padding;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-slateish-400;
+  }
+
+  /* Number inputs with spinners look wrong in a form full of text fields. */
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+}
+
+@layer components {
+  /* ── Surfaces ───────────────────────────────────────────────── */
+  /* min-w-0 is deliberate. A card is almost always a grid or flex item, and
+     those default to min-width:auto — so a card holding a wide table would
+     stretch its track to the table's min-content and scroll the entire page
+     sideways on a phone, instead of letting the table's own overflow-x-auto
+     handle it. */
+  .card {
+    @apply min-w-0 bg-white rounded-2xl shadow-card border border-slateish-200/70;
+  }
+  .card-interactive {
+    @apply card transition-all duration-200 hover:shadow-card-hover hover:-translate-y-0.5;
+  }
+  .card-header {
+    @apply flex items-center justify-between gap-4 px-5 py-4 border-b border-slateish-200/70;
+  }
+  .card-title {
+    @apply text-[0.95rem] font-semibold text-navy-900;
+  }
+  .card-body {
+    @apply p-5;
+  }
+
+  /* ── Buttons ────────────────────────────────────────────────── */
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm
+           font-semibold transition-all duration-150 disabled:opacity-50
+           disabled:cursor-not-allowed select-none whitespace-nowrap;
+  }
+  .btn-primary {
+    @apply btn bg-navy-900 text-white hover:bg-navy-800 active:bg-navy-950
+           shadow-sm hover:shadow;
+  }
+  .btn-accent {
+    @apply btn bg-accent text-white hover:bg-accent-dark shadow-sm hover:shadow;
+  }
+  .btn-secondary {
+    @apply btn bg-white text-navy-900 border border-slateish-300 hover:bg-slateish-50
+           hover:border-slateish-400;
+  }
+  .btn-ghost {
+    @apply btn text-slateish-600 hover:bg-slateish-100 hover:text-navy-900;
+  }
+  .btn-danger {
+    @apply btn bg-danger text-white hover:bg-danger-dark shadow-sm;
+  }
+  .btn-success {
+    @apply btn bg-success text-white hover:bg-success-dark shadow-sm;
+  }
+  .btn-sm {
+    @apply px-3 py-1.5 text-[0.8rem] rounded-lg;
+  }
+  .btn-lg {
+    @apply px-6 py-3.5 text-base rounded-xl;
+  }
+  .btn-block {
+    @apply w-full;
+  }
+
+  /* ── Forms ──────────────────────────────────────────────────── */
+  .label {
+    @apply block text-[0.8rem] font-semibold text-slateish-700 mb-1.5;
+  }
+  .input {
+    @apply w-full rounded-xl border border-slateish-300 bg-white px-3.5 py-2.5 text-sm
+           text-navy-900 placeholder:text-slateish-400 transition
+           focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none
+           disabled:bg-slateish-100 disabled:text-slateish-500;
+  }
+  .input-error {
+    @apply border-danger focus:border-danger focus:ring-danger/20;
+  }
+  .select {
+    @apply input appearance-none bg-no-repeat pr-10;
+    background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2364748B' stroke-width='2'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E");
+    background-position: right 0.75rem center;
+    background-size: 1.1rem;
+  }
+  .field-error {
+    @apply mt-1.5 text-[0.75rem] font-medium text-danger;
+  }
+  .hint {
+    @apply mt-1.5 text-[0.75rem] text-slateish-500;
+  }
+
+  /* ── Badges ─────────────────────────────────────────────────── */
+  .badge {
+    @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1
+           text-[0.7rem] font-semibold uppercase tracking-wide;
+  }
+  .badge-success {
+    @apply badge bg-success-soft text-success-dark;
+  }
+  .badge-warning {
+    @apply badge bg-warning-soft text-warning-dark;
+  }
+  .badge-danger {
+    @apply badge bg-danger-soft text-danger-dark;
+  }
+  .badge-info {
+    @apply badge bg-accent-soft text-accent-dark;
+  }
+  .badge-neutral {
+    @apply badge bg-slateish-200 text-slateish-700;
+  }
+
+  /* ── Tables ─────────────────────────────────────────────────── */
+  .table-wrap {
+    @apply overflow-x-auto rounded-2xl border border-slateish-200/70 bg-white;
+  }
+  .table {
+    @apply w-full text-sm text-left border-collapse;
+  }
+  .table thead th {
+    @apply bg-slateish-50 px-4 py-3 text-[0.72rem] font-bold uppercase tracking-wider
+           text-slateish-500 border-b border-slateish-200 whitespace-nowrap;
+  }
+  .table tbody td {
+    @apply px-4 py-3 border-b border-slateish-100 text-slateish-700 align-middle;
+  }
+  .table tbody tr:last-child td {
+    @apply border-b-0;
+  }
+  .table tbody tr {
+    @apply transition-colors hover:bg-slateish-50/70;
+  }
+
+  /* ── Sidebar ────────────────────────────────────────────────── */
+  .nav-link {
+    @apply flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium
+           text-navy-100/80 transition-all duration-150
+           hover:bg-white/10 hover:text-white;
+  }
+  .nav-link-active {
+    @apply bg-white text-navy-900 font-semibold shadow-sm hover:bg-white hover:text-navy-900;
+  }
+  .nav-section {
+    @apply px-3 pt-5 pb-2 text-[0.65rem] font-bold uppercase tracking-[0.12em]
+           text-navy-300/70;
+  }
+
+  /* ── Loading skeleton ───────────────────────────────────────── */
+  .skeleton {
+    @apply relative overflow-hidden rounded-lg bg-slateish-200;
+  }
+  .skeleton::after {
+    content: '';
+    @apply absolute inset-0 -translate-x-full animate-shimmer;
+    background-image: linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0) 0,
+      rgba(255, 255, 255, 0.55) 50%,
+      rgba(255, 255, 255, 0) 100%
+    );
+  }
+
+  /* ── Mobile verification flow ───────────────────────────────── */
+  .verify-shell {
+    @apply min-h-screen w-full bg-gradient-to-b from-navy-900 via-navy-900 to-navy-950
+           flex flex-col items-center;
+  }
+  .verify-card {
+    @apply w-full max-w-md bg-white rounded-3xl shadow-pop overflow-hidden;
+  }
+  /* A camera preview must never letterbox or mirror-flip unexpectedly. */
+  .camera-frame {
+    @apply relative w-full overflow-hidden rounded-2xl bg-navy-950;
+    aspect-ratio: 3 / 4;
+  }
+  .camera-frame video,
+  .camera-frame img {
+    @apply absolute inset-0 h-full w-full object-cover;
+  }
+  .selfie-mirror {
+    transform: scaleX(-1);
+  }
+
+  .step-dot {
+    @apply flex h-7 w-7 shrink-0 items-center justify-center rounded-full
+           text-[0.7rem] font-bold transition-all duration-200;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+  /* Tabular figures stop clock times and counters from jittering as they tick. */
+  .tnum {
+    font-variant-numeric: tabular-nums;
+  }
+  .no-tap-highlight {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Users who ask for less motion get none of the decorative kind. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,4 @@
+insert into shifts (id, name, start_time, end_time, grace_minutes, working_days, is_default, is_active, created_at, updated_at) values
+  ('6b12b820e5b9bacec6e43f54', 'General Shift', '09:30', '18:30', 15, '{1,2,3,4,5}', true, true, '2026-12-04T12:50:30.012Z'::timestamptz, '2026-12-04T12:50:30.012Z'::timestamptz),
+  ('6b12b820e5b9bacec6e43f55', 'Early Shift', '07:00', '16:00', 10, '{1,2,3,4,5,6}', false, true, '2026-12-04T12:50:30.053Z'::timestamptz, '2026-12-04T12:50:30.053Z'::timestamptz)
+on conflict (id) do update set name = excluded.name, start_time = excluded.start_time, end_time = excluded.end_time, grace_minutes = excluded.grace_minutes, working_days = excluded.working_days, is_default = excluded.is_default, is_active = excluded.is_active, created_at = excluded.created_at, updated_at = excluded.updated_at;
