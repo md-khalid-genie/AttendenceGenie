@@ -1,0 +1,40 @@
+# Genie Attendance — staging.
+#
+# Written to /etc/caddy/sites/<domain>.caddy by deploy/bootstrap-staging.sh.
+# Its own file, so the other sites already on this box are never rewritten.
+#
+# Caddy obtains and renews a Let's Encrypt certificate for this name on its
+# own. That is not just convenience here: the attendance flow needs the camera
+# and GPS, which browsers only grant on a secure context, and a real
+# certificate means phones get that with no warning to click through.
+
+__DOMAIN__ {
+	encode zstd gzip
+
+	# One process serves both the API and the built SPA, so everything goes
+	# to the same upstream. reverse_proxy upgrades WebSocket connections
+	# without extra configuration, which is what /socket.io needs for the
+	# live attendance feed.
+	reverse_proxy 127.0.0.1:__PORT__ {
+		header_up X-Real-IP {remote_host}
+	}
+
+	header {
+		# Staging carries real-looking employee data. Keep it out of search
+		# results.
+		X-Robots-Tag "noindex, nofollow"
+		# Staging is not the place to burn in a long HSTS policy, so none is
+		# set here. These three cost nothing and close the obvious holes.
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	log {
+		output file /var/log/caddy/genie-attendance-staging.log {
+			roll_size 10mb
+			roll_keep 5
+		}
+	}
+}

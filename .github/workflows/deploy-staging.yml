@@ -1,0 +1,84 @@
+name: Deploy to staging
+
+# Every push to main lands on staging. That is the point of a staging server:
+# it should always show what main actually does, with no one remembering to
+# push a button.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+# Two deploys at once would have one `git reset` land mid-build of the other.
+# Queue them instead, and never cancel one partway — a half-applied deploy is
+# worse than a slow one.
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and release on the staging VPS
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Nothing here needs write access to the repository.
+    permissions:
+      contents: read
+
+    steps:
+      # No actions/checkout: the server pulls from GitHub itself, so copying
+      # the tree into the runner first would only slow the job down.
+
+      - name: Authorise the deploy key
+        env:
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          HOST: ${{ secrets.STAGING_HOST }}
+          KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+        run: |
+          test -n "$SSH_KEY" || { echo "::error::STAGING_SSH_KEY is not set"; exit 1; }
+          test -n "$HOST"    || { echo "::error::STAGING_HOST is not set"; exit 1; }
+
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          if [ -n "$KNOWN_HOSTS" ]; then
+            # Pinned: the runner will refuse a server that is not the one we
+            # recorded, so a hijacked DNS record cannot collect the key.
+            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::STAGING_KNOWN_HOSTS is not set — trusting whatever host answers. Set it to the output of: ssh-keyscan $HOST"
+            ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          fi
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Deploy
+        env:
+          HOST: ${{ secrets.STAGING_HOST }}
+          USER: ${{ secrets.STAGING_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key \
+              -o IdentitiesOnly=yes \
+              -o ConnectTimeout=20 \
+              "${USER:-root}@${HOST}" \
+              'bash -lc "/srv/genie-attendance-staging/deploy/deploy.sh"'
+
+      - name: Confirm staging is serving the new build
+        run: |
+          # deploy.sh already checks the app from inside the box. This checks
+          # the path an employee's phone actually takes: DNS, Caddy, TLS.
+          for i in 1 2 3 4 5; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 \
+              https://attendance.staging.genie.genierealty.co/api/health || echo 000)
+            [ "$code" = "200" ] && { echo "staging healthy over HTTPS"; exit 0; }
+            echo "attempt $i: $code"; sleep 6
+          done
+          echo "::error::Staging did not answer over HTTPS after the deploy"
+          exit 1
+
+      - name: Always say where it went
+        if: always()
+        run: echo "### [attendance.staging.genie.genierealty.co](https://attendance.staging.genie.genierealty.co)" >> "$GITHUB_STEP_SUMMARY"

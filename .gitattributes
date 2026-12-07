@@ -1,0 +1,8 @@
+# This repository is edited on Windows and deployed to Linux. Without this,
+# Git hands the server CRLF line endings and every shell script dies on an
+# unreadable `#!/usr/bin/env bash\r`.
+*.sh    text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.caddy text eol=lf
+Dockerfile text eol=lf
